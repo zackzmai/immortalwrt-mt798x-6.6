@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+
+#include "mt7981b-h3c-magic-nx30-pro-nmbm.dts"
+
+/ {
+	model = "H3C Magic NX30 Pro (112 MiB NMBM layout)";
+	compatible = "h3c,magic-nx30-pro-nmbm-112m", "mediatek,mt7981";
+};
+
+&spi_nand {
+	partitions {
+		/delete-node/ partition@4580000;
+		/delete-node/ partition@4b80000;
+		/delete-node/ partition@5180000;
+		/delete-node/ partition@5280000;
+	};
+};
+
+&ubi {
+	reg = <0x580000 0x7000000>;
+};
