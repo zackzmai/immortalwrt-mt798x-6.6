@@ -11,8 +11,12 @@ on:
         options:
           - '64m'
           - '112m'
+      openclash:
+        description: Include OpenClash and the ARM64 Meta core (112m only)
+        type: boolean
+        default: false
 
-run-name: Build NX30 Pro NMBM (${{ inputs.layout }})
+run-name: Build NX30 Pro NMBM (${{ inputs.layout }}${{ inputs.openclash && ' + OpenClash' || '' }})
 
 permissions:
   contents: read
@@ -25,8 +29,16 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       NX30_DEVICE: ${{ inputs.layout == '112m' && 'h3c_magic-nx30-pro-nmbm-112m' || 'h3c_magic-nx30-pro-nmbm' }}
+      INCLUDE_OPENCLASH: ${{ inputs.openclash }}
+      EXTRA_IMAGE_NAME: ${{ inputs.openclash && 'openclash' || '' }}
 
     steps:
+      - name: Reject unsupported layout combinations
+        if: inputs.openclash && inputs.layout != '112m'
+        run: |
+          echo '::error::Select the 112m layout for the OpenClash build.'
+          exit 1
+
       - name: Checkout source
         uses: actions/checkout@v4
         with:
@@ -47,6 +59,10 @@ jobs:
             python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
             texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
 
+      - name: Prepare pinned OpenClash ARM64 core
+        if: inputs.openclash
+        run: bash scripts/nx30pro-prepare-openclash.sh
+
       - name: Update and install feeds
         run: |
           ./scripts/feeds update -a
@@ -55,6 +71,10 @@ jobs:
       - name: Load verified NX30 Pro config
         run: |
           sed "s/h3c_magic-nx30-pro-nmbm/$NX30_DEVICE/g" configs/nx30pro-nmbm.config > .config
+          if [[ "$INCLUDE_OPENCLASH" == true ]]; then
+            sed -i '/^# CONFIG_PACKAGE_luci-app-openclash is not set$/d; /^CONFIG_PACKAGE_luci-app-openclash=/d' .config
+            printf '%s\n' 'CONFIG_PACKAGE_luci-app-openclash=y' >> .config
+          fi
           make defconfig
 
       - name: Validate selected config
@@ -70,6 +90,17 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_kmod-bonding=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-netlink-diag=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-ipt-fullconenat=y' .config
+
+      - name: Verify OpenClash dependencies
+        if: inputs.openclash
+        run: |
+          for pkg in luci-app-openclash luci-compat firewall4 dnsmasq-full dnsmasq_full_nftset \
+                     kmod-inet-diag kmod-nft-tproxy kmod-tun ruby ruby-yaml ip-full; do
+            grep -Fqx "CONFIG_PACKAGE_$pkg=y" .config || {
+              echo "::error::Missing built-in package or feature: $pkg"
+              exit 1
+            }
+          done
 
       - name: Show selected config
         run: |
@@ -101,10 +132,30 @@ jobs:
             stat -c '%n (%s bytes)' "${images[0]}"
           done
 
+      - name: Verify OpenClash inside the sysupgrade image
+        if: inputs.openclash
+        shell: bash
+        run: |
+          images=(bin/targets/mediatek/filogic/*-mediatek-filogic-"$NX30_DEVICE"-squashfs-sysupgrade.bin)
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          tar -xOf "${images[0]}" --wildcards 'sysupgrade-*/root' > "$scratch/root.squashfs"
+          unsquashfs -cat "$scratch/root.squashfs" usr/lib/lua/luci/controller/openclash.lua > "$scratch/controller.lua"
+          test -s "$scratch/controller.lua"
+          unsquashfs -cat "$scratch/root.squashfs" etc/openclash/core/clash_meta > "$scratch/clash_meta"
+          cmp "$scratch/clash_meta" files/etc/openclash/core/clash_meta
+          unsquashfs -cat "$scratch/root.squashfs" etc/config/openclash > "$scratch/openclash"
+          # Validate the main config, not optional subscription sections.
+          awk '
+            $1 == "config" { in_main = ($2 == "openclash" && $3 == "\047config\047") }
+            in_main && $1 == "option" && $2 == "enable" && $3 == "\0470\047" { disabled = 1 }
+            END { exit !disabled }
+          ' "$scratch/openclash"
+
       - name: Upload firmware
         uses: actions/upload-artifact@v4
         with:
-          name: nx30pro-${{ inputs.layout }}-output
+          name: nx30pro-${{ inputs.layout }}${{ inputs.openclash && '-openclash' || '' }}-output
           path: bin/targets/mediatek/filogic/
           if-no-files-found: error
 
@@ -112,7 +163,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nx30pro-${{ inputs.layout }}-build-diagnostics
+          name: nx30pro-${{ inputs.layout }}${{ inputs.openclash && '-openclash' || '' }}-build-diagnostics
           path: |
             .config
             build.log
