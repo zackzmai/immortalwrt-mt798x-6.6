@@ -2,6 +2,20 @@ name: Build NX30 Pro NMBM
 
 on:
   workflow_dispatch:
+    inputs:
+      layout:
+        description: NMBM UBI layout (match the active U-Boot layout)
+        required: true
+        default: '64m'
+        type: choice
+        options:
+          - '64m'
+          - '112m'
+
+run-name: Build NX30 Pro NMBM (${{ inputs.layout }})
+
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -9,12 +23,15 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    env:
+      NX30_DEVICE: ${{ inputs.layout == '112m' && 'h3c_magic-nx30-pro-nmbm-112m' || 'h3c_magic-nx30-pro-nmbm' }}
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -36,23 +53,23 @@ jobs:
           ./scripts/feeds install -a
 
       - name: Load verified NX30 Pro config
-        run: |  
-          cp configs/nx30pro-nmbm.config .config
+        run: |
+          sed "s/h3c_magic-nx30-pro-nmbm/$NX30_DEVICE/g" configs/nx30pro-nmbm.config > .config
           make defconfig
 
       - name: Validate selected config
         run: |
           grep -qx 'CONFIG_TARGET_mediatek=y' .config
           grep -qx 'CONFIG_TARGET_mediatek_filogic=y' .config
-          grep -qx 'CONFIG_TARGET_mediatek_filogic_DEVICE_h3c_magic-nx30-pro-nmbm=y' .config
-          grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_h3c_magic-nx30-pro-nmbm"' .config
+          grep -Fqx "CONFIG_TARGET_mediatek_filogic_DEVICE_$NX30_DEVICE=y" .config
+          grep -Fqx "CONFIG_TARGET_PROFILE=\"DEVICE_$NX30_DEVICE\"" .config
           grep -qx 'CONFIG_PACKAGE_luci-app-mtwifi-cfg=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-i18n-mtwifi-cfg-zh-cn=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-turboacc-mtk=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-i18n-turboacc-mtk-zh-cn=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-bonding=y' .config
           grep -qx 'CONFIG_PACKAGE_kmod-netlink-diag=y' .config
-          grep -qx 'CONFIG_PACKAGE_kmod-ipt-fullconenat=y' .config          
+          grep -qx 'CONFIG_PACKAGE_kmod-ipt-fullconenat=y' .config
 
       - name: Show selected config
         run: |
@@ -70,21 +87,34 @@ jobs:
           set -o pipefail
           make -j"$(nproc)" V=s 2>&1 | tee build.log
 
-      - name: Show generated images
-        if: always()
+      - name: Verify NX30 Pro firmware images
+        shell: bash
         run: |
-          echo "==== filogic outputs ===="
-          find bin/targets/mediatek/filogic -maxdepth 1 -type f | sort || true
-          echo "==== NX30 outputs ===="
-          find bin/targets/mediatek/filogic -maxdepth 1 -type f | grep -Ei 'nx30|h3c' || true
+          shopt -s nullglob
+          image_dir=bin/targets/mediatek/filogic
+          for kind in factory sysupgrade; do
+            images=("$image_dir"/*-mediatek-filogic-"$NX30_DEVICE"-squashfs-"$kind".bin)
+            if (( ${#images[@]} != 1 )) || [[ ! -s "${images[0]}" ]]; then
+              echo "::error::Expected exactly one non-empty $NX30_DEVICE $kind image"
+              exit 1
+            fi
+            stat -c '%n (%s bytes)' "${images[0]}"
+          done
 
-      - name: Upload outputs
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: nx30pro-${{ inputs.layout }}-output
+          path: bin/targets/mediatek/filogic/
+          if-no-files-found: error
+
+      - name: Upload build diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nx30pro-output
+          name: nx30pro-${{ inputs.layout }}-build-diagnostics
           path: |
-            bin/targets/mediatek/filogic/
             .config
             build.log
+          include-hidden-files: true
           if-no-files-found: warn

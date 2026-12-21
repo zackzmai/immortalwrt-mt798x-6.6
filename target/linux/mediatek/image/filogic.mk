@@ -1191,17 +1191,14 @@ define Device/h3c_magic-nx30-pro
 endef
 TARGET_DEVICES += h3c_magic-nx30-pro
 
-define Device/h3c_magic-nx30-pro-nmbm
+define Device/h3c_magic-nx30-pro-nmbm-common
   DEVICE_VENDOR := H3C
   DEVICE_MODEL := Magic NX30 Pro
-  DEVICE_VARIANT := (NMBM layout)
-  DEVICE_DTS := mt7981b-h3c-magic-nx30-pro-nmbm
   DEVICE_DTS_DIR := ../dts
   DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
   UBINIZE_OPTS := -E 5
   BLOCKSIZE := 128k
   PAGESIZE := 2048
-  IMAGE_SIZE := 65536k
   KERNEL_IN_UBI := 1
   IMAGES += factory.bin
   IMAGE/factory.bin := append-ubi | check-size $$$$(IMAGE_SIZE)
@@ -1211,7 +1208,23 @@ define Device/h3c_magic-nx30-pro-nmbm
   KERNEL_INITRAMFS = kernel-bin | lzma | \
         fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd
 endef
+
+define Device/h3c_magic-nx30-pro-nmbm
+  $(call Device/h3c_magic-nx30-pro-nmbm-common)
+  DEVICE_VARIANT := (NMBM layout)
+  DEVICE_DTS := mt7981b-h3c-magic-nx30-pro-nmbm
+  IMAGE_SIZE := 65536k
+endef
 TARGET_DEVICES += h3c_magic-nx30-pro-nmbm
+
+define Device/h3c_magic-nx30-pro-nmbm-112m
+  $(call Device/h3c_magic-nx30-pro-nmbm-common)
+  DEVICE_VARIANT := (112 MiB NMBM layout)
+  DEVICE_DTS := mt7981b-h3c-magic-nx30-pro-nmbm-112m
+  # Retain the 108 MiB factory-image cap of the historical 112 MiB layout.
+  IMAGE_SIZE := 110592k
+endef
+TARGET_DEVICES += h3c_magic-nx30-pro-nmbm-112m
 
 define Device/huasifei_wh3000-pro
   DEVICE_VENDOR := Huasifei
